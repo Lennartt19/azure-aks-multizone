@@ -4,7 +4,7 @@ Infraestructura como código con Terraform para desplegar un clúster de Kuberne
 
 **Objetivo:** tener una base de Kubernetes reproducible y de bajo costo, con los nodos distribuidos para tolerar la caída de una zona, sobre la que desplegar aplicaciones, autoescalado y monitoreo. El control plane usa el nivel Free, sin SLA.
 
-> **Estado:** configuración validada, pendiente de desplegar.
+> **Estado:** desplegado y probado desde GitHub Actions. El clúster se crea y se borra según se necesite.
 
 ## Arquitectura
 
