@@ -1,0 +1,12 @@
+# Dependabot abre un pull request cuando hay versiones nuevas.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+
+  - package-ecosystem: terraform
+    directories: [/bootstrap, /terraform]
+    schedule:
+      interval: monthly

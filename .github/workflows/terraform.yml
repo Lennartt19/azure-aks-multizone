@@ -1,0 +1,140 @@
+name: Terraform
+
+on:
+  # CI: al subir cambios solo se revisa el código. No se accede a Azure.
+  push:
+    branches: [main]
+    paths: ["bootstrap/**", "terraform/**", ".github/workflows/terraform.yml"]
+  pull_request:
+    paths: ["bootstrap/**", "terraform/**", ".github/workflows/terraform.yml"]
+
+  # CD: ejecución manual en la pestaña Actions > Terraform > Run workflow.
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "Acción que se va a ejecutar"
+        type: choice
+        options: [plan, apply, destroy]
+        default: plan
+      confirm:
+        description: "Solo para destroy: escribe aks-multizone"
+        type: string
+        required: false
+
+# Permiso mínimo por defecto: leer el código.
+permissions:
+  contents: read
+
+# Los comandos "run" se ejecutan dentro de esta carpeta.
+defaults:
+  run:
+    working-directory: terraform
+
+env:
+  TF_IN_AUTOMATION: "true"
+  TF_INPUT: "false"
+  TERRAFORM_VERSION: "1.17.3"
+
+jobs:
+  # 1. CI: revisa el código, sin credenciales.
+  validate:
+    name: Validar ${{ matrix.directory }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Repite el trabajo en paralelo, una vez por carpeta.
+    strategy:
+      matrix:
+        directory: [bootstrap, terraform]
+    defaults:
+      run:
+        working-directory: ${{ matrix.directory }}
+    steps:
+      # Las acciones se fijan a un commit exacto: una etiqueta se puede mover, un commit no.
+      - name: Descargar el código
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Instalar Terraform
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+          terraform_wrapper: false
+
+      - name: Comprobar el formato
+        run: terraform fmt -check -diff -recursive
+
+      - name: Inicializar sin backend
+        run: terraform init -backend=false -lockfile=readonly
+
+      - name: Validar la configuración
+        run: terraform validate
+
+  # 2. CD: plan, apply o destroy. Solo de forma manual y desde main.
+  deploy:
+    name: Ejecutar ${{ inputs.action }}
+    needs: validate
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    # Evita dos ejecuciones a la vez sobre el mismo estado.
+    concurrency:
+      group: terraform-aks-multizone
+      cancel-in-progress: false
+
+    permissions:
+      contents: read
+      id-token: write # Permite entrar en Azure con OIDC, sin contraseña
+
+    # Terraform lee estas variables para conectarse a Azure.
+    env:
+      ARM_USE_OIDC: "true"
+      ARM_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+      ARM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+      ARM_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      TF_VAR_subscription_id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+    steps:
+      - name: Confirmar el borrado
+        if: inputs.action == 'destroy' && inputs.confirm != 'aks-multizone'
+        working-directory: .
+        run: |
+          echo "::error::Para destruir, escribe aks-multizone en el campo de confirmación."
+          exit 1
+
+      - name: Descargar el código
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Instalar Terraform
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+          terraform_wrapper: false
+
+      - name: Inicializar con el estado remoto
+        run: terraform init -lockfile=readonly
+
+      - name: Plan
+        if: inputs.action != 'destroy'
+        run: terraform plan -out=tfplan
+
+      - name: Plan de borrado
+        if: inputs.action == 'destroy'
+        run: terraform plan -destroy -out=tfplan
+
+      - name: Mostrar el plan en el resumen
+        run: |
+          {
+            echo '## Plan de Terraform'
+            echo '```'
+            terraform show -no-color tfplan
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # Aplica exactamente el plan anterior, tanto para crear como para borrar.
+      - name: Aplicar el plan
+        if: inputs.action == 'apply' || inputs.action == 'destroy'
+        run: terraform apply tfplan
