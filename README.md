@@ -34,16 +34,18 @@ El proyecto tiene dos partes:
 | Salida a Internet | Load Balancer Standard con una IP pública |
 | Identidad | Administrada por Azure (`SystemAssigned`), sin contraseñas |
 
-Todavía no incluye aplicaciones, Ingress ni monitoreo.
+Lo que se ejecuta dentro del clúster (Traefik y, más adelante, aplicaciones y monitoreo) está en [aks-gitops](https://github.com/Lennartt19/aks-gitops), y lo despliega Argo CD.
 
 ## Estructura
 
 | Ruta | Para qué sirve |
 |---|---|
-| `.github/workflows/terraform.yml` | Pipeline de CI/CD |
+| `.github/workflows/terraform.yml` | Pipeline del clúster |
+| `.github/workflows/platform.yml` | Pipeline que instala Argo CD |
 | `.github/dependabot.yml` | Avisos de versiones nuevas |
 | `bootstrap/` | Preparación inicial: identidad, permisos y almacenamiento del estado |
 | `terraform/` | Clúster de Kubernetes |
+| `kubernetes/argocd/` | Configuración de Argo CD y su conexión con `aks-gitops` |
 | `docs/` | Diagramas |
 
 Las dos carpetas de Terraform usan los mismos nombres de archivo: `main.tf` (recursos), `variables.tf` (valores configurables), `outputs.tf` (resultados), `providers.tf` (conexión con Azure), `backend.tf` (dónde se guarda el estado) y `terraform.tf` (versiones).
@@ -95,7 +97,17 @@ Después, guarda en los secrets de GitHub el ID de la suscripción y los dos val
 
 ## Uso
 
-En GitHub: **Actions > Terraform > Run workflow**. Ejecuta primero `plan`, revisa el resumen y luego ejecuta `apply`.
+En GitHub, pestaña **Actions**, en este orden:
+
+1. **Infraestructura - Clúster AKS con Terraform**: ejecuta `plan`, revisa el resumen y luego ejecuta `apply` para crear el clúster.
+2. **GitOps - Instalación de Argo CD**: ejecuta `install` para instalar Argo CD, que despliega el contenido de `aks-gitops`.
+
+Para abrir el panel de Argo CD en `https://localhost:8080` (usuario `admin`):
+
+```bash
+kubectl get secret argocd-initial-admin-secret -n argocd -o jsonpath='{.data.password}' | base64 -d
+kubectl port-forward service/argocd-server -n argocd 8080:443
+```
 
 Para conectarte y ver cada nodo con su zona:
 

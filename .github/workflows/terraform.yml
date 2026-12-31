@@ -1,4 +1,7 @@
-name: Terraform
+name: Infraestructura - Clúster AKS con Terraform
+
+# Título de cada ejecución manual. En un push se usa el mensaje del commit.
+run-name: ${{ inputs.action && format('Clúster AKS: {0}', inputs.action) || '' }}
 
 on:
   # CI: al subir cambios solo se revisa el código. No se accede a Azure.
@@ -8,7 +11,7 @@ on:
   pull_request:
     paths: ["bootstrap/**", "terraform/**", ".github/workflows/terraform.yml"]
 
-  # CD: ejecución manual en la pestaña Actions > Terraform > Run workflow.
+  # CD: ejecución manual en la pestaña Actions > Infraestructura - Clúster AKS con Terraform.
   workflow_dispatch:
     inputs:
       action:
@@ -38,7 +41,7 @@ env:
 jobs:
   # 1. CI: revisa el código, sin credenciales.
   validate:
-    name: Validar ${{ matrix.directory }}
+    name: Validar código Terraform (${{ matrix.directory }})
     runs-on: ubuntu-latest
     timeout-minutes: 10
     # Repite el trabajo en paralelo, una vez por carpeta.
@@ -72,7 +75,7 @@ jobs:
 
   # 2. CD: plan, apply o destroy. Solo de forma manual y desde main.
   deploy:
-    name: Ejecutar ${{ inputs.action }}
+    name: Desplegar clúster AKS (${{ inputs.action || 'solo manual' }})
     needs: validate
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest

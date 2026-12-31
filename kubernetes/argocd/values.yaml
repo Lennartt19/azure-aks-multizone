@@ -1,0 +1,49 @@
+# Configuración de Argo CD: lee el repositorio aks-gitops y mantiene el clúster
+# igual que lo que hay en él.
+# Solo aparece lo que cambia respecto a los valores por defecto del chart.
+
+# Componentes opcionales que no se usan, desactivados para ahorrar memoria.
+dex: # Inicio de sesión con cuentas externas
+  enabled: false
+notifications: # Avisos por correo, Slack, etc.
+  enabled: false
+applicationSet: # Generación automática de aplicaciones
+  replicas: 0
+
+# Panel web. ClusterIP = solo accesible desde dentro del clúster, no desde Internet.
+server:
+  service:
+    type: ClusterIP
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      memory: 256Mi
+
+# Compara Git con el clúster y aplica los cambios.
+controller:
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 1Gi
+
+# Descarga los repositorios y genera los manifiestos.
+repoServer:
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      memory: 512Mi
+
+# Memoria temporal.
+redis:
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      memory: 128Mi

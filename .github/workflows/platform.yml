@@ -1,7 +1,12 @@
-name: Platform
+name: GitOps - Instalación de Argo CD
 
-# Instala los componentes compartidos del clúster. De momento, Traefik.
-# Necesita que el clúster exista: antes hay que ejecutar Terraform con "apply".
+# Título de cada ejecución manual. En un push se usa el mensaje del commit.
+run-name: ${{ inputs.action && format('Argo CD: {0}', inputs.action) || '' }}
+
+# Instala Argo CD, que a su vez instala lo demás (Traefik...) a partir del
+# repositorio aks-gitops.
+# Necesita que el clúster exista: antes hay que crearlo con el workflow de
+# infraestructura y la acción "apply".
 
 on:
   # CI: al subir cambios solo se revisa la configuración. No se accede al clúster.
@@ -11,13 +16,13 @@ on:
   pull_request:
     paths: ["kubernetes/**", ".github/workflows/platform.yml"]
 
-  # CD: ejecución manual en la pestaña Actions > Platform > Run workflow.
+  # CD: ejecución manual en la pestaña Actions > GitOps - Instalación de Argo CD.
   workflow_dispatch:
     inputs:
       action:
-        description: "preview: simula | install: instala o actualiza | uninstall: quita"
+        description: "preview: simula | install: instala o actualiza Argo CD"
         type: choice
-        options: [preview, install, uninstall]
+        options: [preview, install]
         default: preview
 
 # Permiso mínimo por defecto: leer el código.
@@ -28,14 +33,14 @@ env:
   RESOURCE_GROUP: rg-aks-multizone
   CLUSTER_NAME: aks-multizone
   HELM_VERSION: v4.3.3
-  TRAEFIK_CHART: oci://ghcr.io/traefik/helm/traefik
-  TRAEFIK_CHART_VERSION: 43.4.0 # Versión fija: se actualiza cambiándola aquí
-  TRAEFIK_NAMESPACE: traefik
+  ARGOCD_CHART: oci://ghcr.io/argoproj/argo-helm/argo-cd
+  ARGOCD_CHART_VERSION: 10.21.2 # Versión fija: se actualiza cambiándola aquí
+  ARGOCD_NAMESPACE: argocd
 
 jobs:
   # 1. CI: comprueba que la configuración es válida, sin credenciales.
   validate:
-    name: Validar
+    name: Validar configuración de Argo CD
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -50,16 +55,16 @@ jobs:
           version: ${{ env.HELM_VERSION }}
 
       # Genera los manifiestos sin instalarlos. Falla si values.yaml tiene errores.
-      - name: Generar los manifiestos de Traefik
+      - name: Generar los manifiestos de Argo CD
         run: |
-          helm template traefik "$TRAEFIK_CHART" \
-            --version "$TRAEFIK_CHART_VERSION" \
-            --namespace "$TRAEFIK_NAMESPACE" \
-            --values kubernetes/ingress/values.yaml
+          helm template argocd "$ARGOCD_CHART" \
+            --version "$ARGOCD_CHART_VERSION" \
+            --namespace "$ARGOCD_NAMESPACE" \
+            --values kubernetes/argocd/values.yaml
 
-  # 2. CD: simula, instala o quita Traefik. Solo de forma manual y desde main.
+  # 2. CD: simula o instala Argo CD. Solo de forma manual y desde main.
   deploy:
-    name: Ejecutar ${{ inputs.action }}
+    name: Instalar Argo CD (${{ inputs.action || 'solo manual' }})
     needs: validate
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
@@ -100,51 +105,40 @@ jobs:
       - name: Simular la instalación
         if: inputs.action == 'preview'
         run: |
-          helm upgrade traefik "$TRAEFIK_CHART" \
+          helm upgrade argocd "$ARGOCD_CHART" \
             --install \
-            --version "$TRAEFIK_CHART_VERSION" \
-            --namespace "$TRAEFIK_NAMESPACE" \
+            --version "$ARGOCD_CHART_VERSION" \
+            --namespace "$ARGOCD_NAMESPACE" \
             --create-namespace \
-            --values kubernetes/ingress/values.yaml \
+            --values kubernetes/argocd/values.yaml \
             --dry-run=server
 
-      # Instala Traefik o lo actualiza si ya existe. Si algo falla, lo revierte.
-      - name: Instalar o actualizar Traefik
+      # Instala Argo CD o lo actualiza si ya existe. Si algo falla, lo revierte.
+      - name: Instalar o actualizar Argo CD
         if: inputs.action == 'install'
         run: |
-          helm upgrade traefik "$TRAEFIK_CHART" \
+          helm upgrade argocd "$ARGOCD_CHART" \
             --install \
-            --version "$TRAEFIK_CHART_VERSION" \
-            --namespace "$TRAEFIK_NAMESPACE" \
+            --version "$ARGOCD_CHART_VERSION" \
+            --namespace "$ARGOCD_NAMESPACE" \
             --create-namespace \
-            --values kubernetes/ingress/values.yaml \
+            --values kubernetes/argocd/values.yaml \
             --rollback-on-failure \
             --wait \
             --timeout 5m
 
-      # Sin aplicaciones detrás, lo correcto es que Traefik responda 404.
-      - name: Comprobar que Traefik responde
+      # A partir de aquí, Argo CD despliega lo que haya en aks-gitops.
+      - name: Conectar Argo CD con el repositorio GitOps
+        if: inputs.action == 'install'
+        run: kubectl apply --filename kubernetes/argocd/root-application.yaml
+
+      - name: Comprobar que Argo CD ha desplegado Traefik
         if: inputs.action == 'install'
         run: |
-          kubectl get pods --namespace "$TRAEFIK_NAMESPACE" --output wide
-          IP=$(kubectl get service traefik --namespace "$TRAEFIK_NAMESPACE" \
-            --output jsonpath='{.status.loadBalancer.ingress[0].ip}')
-
-          for attempt in $(seq 1 20); do
-            CODE=$(curl --silent --output /dev/null --max-time 5 \
-              --write-out '%{http_code}' "http://$IP" || true)
-            if [ "$CODE" = "404" ]; then
-              echo "Traefik responde en http://$IP (código $CODE)" | tee -a "$GITHUB_STEP_SUMMARY"
-              exit 0
-            fi
-            echo "Intento $attempt: código $CODE, se vuelve a probar"
-            sleep 10
-          done
-
-          echo "::error::Traefik no responde como se esperaba en http://$IP"
-          exit 1
-
-      # Al quitarlo, Azure también libera su IP pública.
-      - name: Quitar Traefik
-        if: inputs.action == 'uninstall'
-        run: helm uninstall traefik --namespace "$TRAEFIK_NAMESPACE" --ignore-not-found --wait
+          kubectl wait application/traefik --namespace "$ARGOCD_NAMESPACE" \
+            --for=create --timeout=3m
+          kubectl wait application/traefik --namespace "$ARGOCD_NAMESPACE" \
+            --for=jsonpath='{.status.sync.status}'=Synced --timeout=5m
+          kubectl wait application/traefik --namespace "$ARGOCD_NAMESPACE" \
+            --for=jsonpath='{.status.health.status}'=Healthy --timeout=5m
+          kubectl get applications --namespace "$ARGOCD_NAMESPACE"

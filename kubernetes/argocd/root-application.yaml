@@ -1,0 +1,20 @@
+# Aplicación raíz: la única que se crea desde este repositorio.
+# Vigila la carpeta applications/ de aks-gitops y crea todo lo que haya en ella.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: root
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/Lennartt19/aks-gitops.git
+    targetRevision: main
+    path: applications
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argocd
+  syncPolicy:
+    automated:
+      prune: true # Borra del clúster lo que se quite de Git
+      selfHeal: true # Deshace los cambios hechos a mano
