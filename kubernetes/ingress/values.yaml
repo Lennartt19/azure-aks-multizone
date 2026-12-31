@@ -1,0 +1,50 @@
+# Configuración de Traefik, el Ingress Controller del clúster: recibe el tráfico
+# de Internet y lo reparte entre las aplicaciones.
+# Solo aparece lo que cambia respecto a los valores por defecto del chart.
+
+# Dos copias, para seguir funcionando si cae un nodo o una zona.
+deployment:
+  replicas: 2
+
+# Obliga a que las copias estén en zonas de disponibilidad distintas.
+topologySpreadConstraints:
+  - maxSkew: 1
+    topologyKey: topology.kubernetes.io/zone
+    whenUnsatisfiable: DoNotSchedule
+    labelSelector:
+      matchLabels:
+        app.kubernetes.io/name: traefik
+
+# Mantiene al menos una copia activa durante el mantenimiento de los nodos.
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+
+# Recursos de cada copia. "requests" es lo que reserva; "limits", su máximo.
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    memory: 256Mi
+
+# Nombre que usarán las aplicaciones en su Ingress: ingressClassName: traefik
+ingressClass:
+  enabled: true
+  isDefaultClass: true
+  name: traefik
+
+# LoadBalancer pide a Azure una IP pública. Abre los puertos 80 y 443.
+service:
+  spec:
+    type: LoadBalancer
+    externalTrafficPolicy: Local # Conserva la IP real de cada visitante
+
+# Registra cada petición recibida. Más adelante, Loki podrá recoger estos logs.
+accessLog:
+  enabled: true
+  format: json
+
+# No consulta a Internet si hay versiones nuevas.
+global:
+  checkNewVersion: false

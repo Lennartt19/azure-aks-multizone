@@ -1,0 +1,150 @@
+name: Platform
+
+# Instala los componentes compartidos del clúster. De momento, Traefik.
+# Necesita que el clúster exista: antes hay que ejecutar Terraform con "apply".
+
+on:
+  # CI: al subir cambios solo se revisa la configuración. No se accede al clúster.
+  push:
+    branches: [main]
+    paths: ["kubernetes/**", ".github/workflows/platform.yml"]
+  pull_request:
+    paths: ["kubernetes/**", ".github/workflows/platform.yml"]
+
+  # CD: ejecución manual en la pestaña Actions > Platform > Run workflow.
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "preview: simula | install: instala o actualiza | uninstall: quita"
+        type: choice
+        options: [preview, install, uninstall]
+        default: preview
+
+# Permiso mínimo por defecto: leer el código.
+permissions:
+  contents: read
+
+env:
+  RESOURCE_GROUP: rg-aks-multizone
+  CLUSTER_NAME: aks-multizone
+  HELM_VERSION: v4.3.3
+  TRAEFIK_CHART: oci://ghcr.io/traefik/helm/traefik
+  TRAEFIK_CHART_VERSION: 43.4.0 # Versión fija: se actualiza cambiándola aquí
+  TRAEFIK_NAMESPACE: traefik
+
+jobs:
+  # 1. CI: comprueba que la configuración es válida, sin credenciales.
+  validate:
+    name: Validar
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Descargar el código
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Instalar Helm
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: ${{ env.HELM_VERSION }}
+
+      # Genera los manifiestos sin instalarlos. Falla si values.yaml tiene errores.
+      - name: Generar los manifiestos de Traefik
+        run: |
+          helm template traefik "$TRAEFIK_CHART" \
+            --version "$TRAEFIK_CHART_VERSION" \
+            --namespace "$TRAEFIK_NAMESPACE" \
+            --values kubernetes/ingress/values.yaml
+
+  # 2. CD: simula, instala o quita Traefik. Solo de forma manual y desde main.
+  deploy:
+    name: Ejecutar ${{ inputs.action }}
+    needs: validate
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    # Mismo grupo que terraform.yml: así no se instala nada mientras el clúster
+    # se está creando o borrando.
+    concurrency:
+      group: terraform-aks-multizone
+      cancel-in-progress: false
+
+    permissions:
+      contents: read
+      id-token: write # Permite entrar en Azure con OIDC, sin contraseña
+
+    steps:
+      - name: Descargar el código
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Instalar Helm
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: ${{ env.HELM_VERSION }}
+
+      - name: Entrar en Azure
+        uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Conectar con el clúster
+        run: az aks get-credentials --resource-group "$RESOURCE_GROUP" --name "$CLUSTER_NAME"
+
+      # El clúster revisa los manifiestos, pero no guarda ningún cambio.
+      - name: Simular la instalación
+        if: inputs.action == 'preview'
+        run: |
+          helm upgrade traefik "$TRAEFIK_CHART" \
+            --install \
+            --version "$TRAEFIK_CHART_VERSION" \
+            --namespace "$TRAEFIK_NAMESPACE" \
+            --create-namespace \
+            --values kubernetes/ingress/values.yaml \
+            --dry-run=server
+
+      # Instala Traefik o lo actualiza si ya existe. Si algo falla, lo revierte.
+      - name: Instalar o actualizar Traefik
+        if: inputs.action == 'install'
+        run: |
+          helm upgrade traefik "$TRAEFIK_CHART" \
+            --install \
+            --version "$TRAEFIK_CHART_VERSION" \
+            --namespace "$TRAEFIK_NAMESPACE" \
+            --create-namespace \
+            --values kubernetes/ingress/values.yaml \
+            --rollback-on-failure \
+            --wait \
+            --timeout 5m
+
+      # Sin aplicaciones detrás, lo correcto es que Traefik responda 404.
+      - name: Comprobar que Traefik responde
+        if: inputs.action == 'install'
+        run: |
+          kubectl get pods --namespace "$TRAEFIK_NAMESPACE" --output wide
+          IP=$(kubectl get service traefik --namespace "$TRAEFIK_NAMESPACE" \
+            --output jsonpath='{.status.loadBalancer.ingress[0].ip}')
+
+          for attempt in $(seq 1 20); do
+            CODE=$(curl --silent --output /dev/null --max-time 5 \
+              --write-out '%{http_code}' "http://$IP" || true)
+            if [ "$CODE" = "404" ]; then
+              echo "Traefik responde en http://$IP (código $CODE)" | tee -a "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            echo "Intento $attempt: código $CODE, se vuelve a probar"
+            sleep 10
+          done
+
+          echo "::error::Traefik no responde como se esperaba en http://$IP"
+          exit 1
+
+      # Al quitarlo, Azure también libera su IP pública.
+      - name: Quitar Traefik
+        if: inputs.action == 'uninstall'
+        run: helm uninstall traefik --namespace "$TRAEFIK_NAMESPACE" --ignore-not-found --wait
