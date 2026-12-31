@@ -17,12 +17,13 @@ Infraestructura como código con Terraform para desplegar un clúster de Kuberne
 | <img src="docs/logos/helm.svg" alt="" width="24"> Helm | Instala Argo CD y los demás componentes |
 | <img src="docs/logos/argocd.svg" alt="" width="24"> Argo CD | Mantiene el clúster igual que el repositorio `aks-gitops` |
 
-## Los dos repositorios
+## Los tres repositorios
 
 | Repositorio | Qué contiene | Quién lo despliega |
 |---|---|---|
 | **azure-aks-multizone** (este) | El clúster, sus permisos y Argo CD | GitHub Actions |
 | [aks-gitops](https://github.com/Lennartt19/aks-gitops) | Lo que se ejecuta dentro: Traefik, HTTPS, monitoreo y la aplicación Orders | Argo CD |
+| [orders-app](https://github.com/Lennartt19/orders-app) | El código fuente de la aplicación Orders | Se publica como imágenes en Docker Hub |
 
 Están separados porque cambian por motivos distintos: la infraestructura casi nunca, y las aplicaciones a menudo.
 
