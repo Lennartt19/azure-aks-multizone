@@ -1,7 +1,7 @@
 name: GitOps - Instalación de Argo CD
 
 # Título de cada ejecución manual. En un push se usa el mensaje del commit.
-run-name: ${{ inputs.action && format('Argo CD: {0}', inputs.action) || '' }}
+run-name: "${{ inputs.action && format('Argo CD: {0}', inputs.action) || '' }}"
 
 # Instala Argo CD, que a su vez instala lo demás (Traefik...) a partir del
 # repositorio aks-gitops.

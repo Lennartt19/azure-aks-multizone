@@ -1,7 +1,7 @@
 name: Infraestructura - Clúster AKS con Terraform
 
 # Título de cada ejecución manual. En un push se usa el mensaje del commit.
-run-name: ${{ inputs.action && format('Clúster AKS: {0}', inputs.action) || '' }}
+run-name: "${{ inputs.action && format('Clúster AKS: {0}', inputs.action) || '' }}"
 
 on:
   # CI: al subir cambios solo se revisa el código. No se accede a Azure.
